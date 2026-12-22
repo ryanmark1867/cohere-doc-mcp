@@ -51,6 +51,76 @@ Claude Desktop / Cursor / other clients (`mcpServers` JSON):
 }
 ```
 
+## Using it in Google Antigravity
+
+Antigravity reads MCP servers from an `mcp_config.json` file that uses the standard `mcpServers`
+format. Local (stdio) servers like this one are added by editing that file. The App's
+"+ Custom" button only adds remote `https://` servers.
+
+### 1. Open the config file
+
+- **Antigravity IDE:** click **…** at the top of the agent side panel, then
+  **MCP Servers → Manage MCP Servers → View raw config**.
+- **Antigravity App:** go to **Plugins → Installed → MCP Servers** and click
+  **Copy Config File Path**, then open that file in an editor. If you don't see MCP Servers, set
+  **Settings → General → Interface Layout** to **Software Engineering**.
+
+The file is `~/.gemini/config/mcp_config.json` for all workspaces
+(`C:\Users\<you>\.gemini\config\mcp_config.json` on Windows). To enable the server for one
+project only, use `.agents/mcp_config.json` in that workspace instead. Older Antigravity versions
+used `~/.gemini/antigravity/mcp_config.json`; opening the file from the UI as above always gets
+the one your version reads.
+
+### 2. Add the server
+
+Add a `cohere-docs` entry under `mcpServers`, keeping any servers already there:
+
+```json
+{
+  "mcpServers": {
+    "cohere-docs": {
+      "command": "node",
+      "args": ["/absolute/path/to/cohere-docs-mcp/src/server.js"],
+      "env": {
+        "COHERE_API_KEY": "your-key-here"
+      }
+    }
+  }
+}
+```
+
+- Use an absolute path. On Windows, forward slashes work:
+  `C:/Users/you/cohere-docs-mcp/src/server.js`.
+- `env` is optional. The key only enables generated answers in `answer_query`; search and
+  fetch work without it. Antigravity's docs don't mention `${VAR}` expansion, so put the value
+  itself, and don't commit a workspace config that contains a key.
+- Leave `timeoutSeconds` unset. The defaults (180 s per tool call, 300 s to connect) are fine,
+  and a small value also shortens the connect limit.
+
+### 3. Reload and check
+
+Restart the server from the MCP Servers list (the **⋮** menu → **Restart**) or restart
+Antigravity. `cohere-docs` should show 3 tools enabled.
+
+### 4. Use it
+
+Ask the agent things like "Search the Cohere docs for how to use Rerank v2 and add it to
+`search.py`." By default Antigravity loads MCP tools lazily (the agent reads each tool's schema
+when it needs it) and asks before running an MCP tool until you allow it. To have the search tool
+always loaded up front, add:
+
+```json
+"tools": { "search_documents": { "eager": true } }
+```
+
+inside the `cohere-docs` entry.
+
+Antigravity CLI users can add the server with
+`agy mcp add cohere-docs -- node /absolute/path/to/cohere-docs-mcp/src/server.js`.
+
+Not tested inside Antigravity itself. The config entry above was checked by launching the server
+from it in a separate folder: it connected, listed the 3 tools, and returned search results.
+
 ## Using it with Cohere's North Mini Code
 
 [North Mini Code](https://docs.cohere.com/v2/docs/north-mini-code-1.0) (`north-mini-code-1.0`) is
