@@ -1,7 +1,6 @@
 # cohere-docs-mcp
 
-An MCP server for Cohere's public developer documentation (https://docs.cohere.com), modelled on
-Google's Developer Knowledge MCP server. It exposes the same three tools:
+An MCP server for Cohere's public developer documentation (https://docs.cohere.com). It exposes three tools:
 
 | Tool | What it does |
 |---|---|
