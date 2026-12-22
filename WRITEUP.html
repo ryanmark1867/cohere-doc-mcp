@@ -1,0 +1,53 @@
+<h1>Cohere Docs MCP server: build log and gotchas</h1>
+<p>Goal: an MCP server for Cohere's public documentation (docs.cohere.com) that behaves like Google's Developer Knowledge MCP server, exposing the same three tools: <b>search_documents</b>, <b>get_documents</b> and <b>answer_query</b>. Built and tested on 21 Dec 2026 (Windows 11, Node 24, @modelcontextprotocol/sdk 1.32.3).</p>
+
+<h2>Result</h2>
+<ul>
+<li><b>search_documents(query, page_size)</b>: BM25 full-text search over 315 pages split into 3,518 heading-level passages (guides, model pages, API reference, cookbooks, release notes). Returns each passage with its page name, URL, title and section heading.</li>
+<li><b>get_documents(names[], max_chars_per_document)</b>: returns clean Markdown for up to 20 pages. Accepts names, full URLs or paths. An unknown page returns an error plus Cohere's "similar pages".</li>
+<li><b>answer_query(query, max_passages)</b>: retrieves the top passages, then, if COHERE_API_KEY is set, generates a cited answer through Cohere's own Chat API (RAG with the documents parameter). Without a key it returns the passages for the client's model to synthesize.</li>
+<li>Cold index build: about 10 s. Warm start from the disk cache: about 0.2 s. No API key needed for search or fetch.</li>
+</ul>
+
+<h2>Steps taken</h2>
+<ol>
+<li><b>Studied the reference server.</b> Google's Developer Knowledge MCP server offers search_documents, get_documents and answer_query over Google's developer docs. I kept the same tool names and shapes so prompts and skills written for one carry over to the other.</li>
+<li><b>Probed docs.cohere.com for machine-readable sources</b> before writing any HTML scraping:
+<ul>
+<li>/llms.txt exists and lists section indexes. Each section has its own llms.txt with page links, titles and one-line descriptions.</li>
+<li>Appending .md to any page URL returns clean Markdown (content-type text/markdown).</li>
+<li>/sitemap.xml has 316 URLs. robots.txt allows everything except /api/fern-docs/.</li>
+<li>The site is hosted on Fern, which also runs its own MCP endpoint at https://docs.cohere.com/_mcp/server.</li>
+</ul></li>
+<li><b>Chose a runtime.</b> I started in Python, but the venv's pip bootstrap failed in the deeply nested working folder, probably because of Windows' path-length limit. I switched to Node with the official TypeScript MCP SDK, using plain ESM JavaScript so there's no build step.</li>
+<li><b>Wrote discovery.</b> The crawler walks the llms.txt tree from /v2/llms.txt (41 section indexes, 309 pages), staying inside one API version, then merges in the sitemap to catch pages the tree misses (6 more). The /docs/x and /v2/docs/x aliases are collapsed into one page.</li>
+<li><b>Wrote ingestion.</b> Each page is fetched as .md with 6 requests in parallel and retries with backoff. Fern's boilerplate preamble is stripped, and pages are split on #, ## and ### headings (ignoring # inside code fences) into passages of at most 2,000 characters.</li>
+<li><b>Built the index.</b> An in-memory BM25 index with titles and headings weighted higher. It's cached as JSON (~4 MB) in ~/.cache/cohere-docs-mcp with a 24-hour TTL. A stale cache keeps serving while a new one builds in the background.</li>
+<li><b>Handled cold starts.</b> Indexing starts when the server starts. If a tool call arrives before the full index is ready, search falls back to a title and description catalog and says so in index.note.</li>
+<li><b>Wrote the three tools</b> with the MCP SDK's registerTool, zod input schemas and readOnlyHint annotations, served over stdio.</li>
+<li><b>Tested end to end</b> with a real MCP client that spawns the server (test/smoke.js): it lists the tools, runs 5 searches, fetches pages including a missing one, and calls answer_query. Separate runs covered the cold-start fallback and the Chat API error path (invalid key returns a 401 surfaced as isError).</li>
+<li><b>Packaged it</b> with a README, a .mcp.json for Claude Code, and npm start/test scripts.</li>
+</ol>
+
+<h2>Gotchas</h2>
+<ol>
+<li><b>Cohere already ships an MCP server.</b> Fern hosts one at https://docs.cohere.com/_mcp/server, and llms.txt advertises it. A self-built server is still useful for the Developer Knowledge tool shape, offline caching, control over ranking and the optional grounded answers, but check first whether the hosted one is enough.</li>
+<li><b>Missing pages return HTTP 200 (soft 404).</b> A nonexistent page's .md URL returns 200 with a body starting "# Page Not Found". You must detect this in the content or bad names come back as real pages. My first test run caught this.</li>
+<li><b>/llms-full.txt is not a full dump.</b> It returns the same ~6 KB index as /llms.txt, so you have to crawl the per-section llms.txt files and fetch every page.</li>
+<li><b>Two API versions with duplicate URLs.</b> The docs are versioned (v2 is the default, v1 is legacy), and the same page is served at /docs/x and /v2/docs/x. Crawl one version and de-duplicate, or search results fill with duplicates. The version is configurable through COHERE_DOCS_VERSION.</li>
+<li><b>The sitemap and the llms.txt tree don't match.</b> Neither is complete alone: the tree has 309 pages and the sitemap adds 6 more. Use both.</li>
+<li><b>Every .md response starts with boilerplate.</b> Each page begins with a blockquote about versions, ".md", and the MCP server. Strip it or it pollutes every passage and the BM25 scores.</li>
+<li><b>Skip the OpenAPI files.</b> openapi.json and openapi.yaml are listed in llms.txt but are huge. The per-endpoint reference pages already have the same information as Markdown.</li>
+<li><b>Don't split on # inside code blocks.</b> Python comments in code fences look like Markdown headings, so the chunker has to track fences.</li>
+<li><b>stdio servers must never write to stdout.</b> stdout carries the MCP JSON-RPC stream, so all logging goes to stderr.</li>
+<li><b>Client timeouts on first use.</b> Building the index takes ~10 s here, but it can be much slower on a slow network, and MCP clients often time out tool calls after about 60 s. Hence the background warm-up, the disk cache, the catalog fallback and a capped first-call wait (COHERE_DOCS_FIRST_CALL_WAIT_MS).</li>
+<li><b>Cache reload bug.</b> My first version re-read the cache file on every tool call. Make sure ensure() returns early once the index is loaded and fresh.</li>
+<li><b>answer_query depends on a paid API.</b> Google's answer_query is server-side. Here, generation needs a Cohere API key (and costs per call) or falls back to returning passages. The default model is command-a-03-2025 (override with COHERE_ANSWER_MODEL). The success path with a real key was not tested because no key was available; the request format follows Cohere's RAG docs (documents with id and data, response.message.citations).</li>
+<li><b>BM25 is lexical.</b> It misses synonyms and paraphrases. An upgrade would be hybrid retrieval: Cohere Embed for candidates, then Cohere Rerank, which needs a key.</li>
+<li><b>Windows Python venv failure.</b> ensurepip failed inside the deeply nested folder. Use a short path, enable long paths, or use Node.</li>
+<li><b>Google's Developer Knowledge server failed to connect here</b> with "does not support dynamic client registration": a client expecting OAuth dynamic client registration hit an auth server that doesn't offer it. This server needs no auth, which avoids that whole class of problem; a hosted HTTP version should use an API key header or a pre-registered OAuth client.</li>
+<li><b>Be polite to the site.</b> Use a descriptive User-Agent, keep concurrency low (6), retry 429/5xx with backoff, and cache for 24 hours, so a full re-crawl happens at most once a day per user.</li>
+</ol>
+
+<h2>How to run</h2>
+<p>npm install, then npm test. Register with Claude Code: <code>claude mcp add cohere-docs -- node /absolute/path/to/cohere-docs-mcp/src/server.js</code>. Optional environment variables: COHERE_API_KEY, COHERE_DOCS_VERSION, COHERE_DOCS_CACHE_DIR, COHERE_DOCS_CACHE_TTL_HOURS, COHERE_DOCS_CONCURRENCY, COHERE_DOCS_FIRST_CALL_WAIT_MS, COHERE_ANSWER_MODEL.</p>
