@@ -134,8 +134,9 @@ server.registerTool(
       return json({
         answer,
         model: ANSWER_MODEL,
-        citations: (body.message?.citations || []).map((c) => ({ text: c.text, sources: (c.sources || []).map((s) => sources.find((x) => x.id === s.id)?.url).filter(Boolean) })),
-        sources: sources.filter((s) => cited.has(s.id)).map(({ snippet, ...rest }) => rest),
+        citations: (body.message?.citations || []).map((c) => ({ text: c.text, sources: [...new Set((c.sources || []).map((s) => sources.find((x) => x.id === s.id)?.url).filter(Boolean))] })),
+        // Several cited passages can come from one page; list each page once.
+        sources: [...new Map(sources.filter((s) => cited.has(s.id)).map(({ snippet, id, ...rest }) => [rest.url, rest])).values()],
         index_note: indexNote(state),
       });
     } catch (e) {

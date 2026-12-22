@@ -59,9 +59,10 @@ connect this MCP server to that harness. Cohere names SWE-Agent and
 [OpenCode](https://opencode.ai) as harnesses; OpenCode supports MCP servers and already has
 a built-in Cohere provider that includes North Mini Code, so these steps use OpenCode.
 
-Tested with OpenCode 1.19.6 on Windows: the config below connects the server (`opencode mcp list`
-shows `cohere-docs connected`) and `cohere/north-mini-code-1.0` is in OpenCode's model list. A full
-model run was not tested because no Cohere API key was available.
+Tested with OpenCode 1.19.6 on Windows and a Cohere trial key: North Mini Code called
+`cohere-docs_search_documents` and answered from the docs (for example, it listed all five Embed
+`input_type` values with the reference URL). Some back-to-back runs hung; see
+[Troubleshooting](#troubleshooting).
 
 ### 1. Prerequisites
 
@@ -84,10 +85,7 @@ to make it available in every project):
     "servers": {
       "cohere-docs": {
         "type": "local",
-        "command": ["node", "/absolute/path/to/cohere-docs-mcp/src/server.js"],
-        // Expose search_documents / get_documents / answer_query directly as tools
-        // rather than through Code Mode; simpler for a small model to call.
-        "codemode": false
+        "command": ["node", "/absolute/path/to/cohere-docs-mcp/src/server.js"]
       }
     }
   }
@@ -97,6 +95,11 @@ to make it available in every project):
 On Windows, use forward slashes in the path (`C:/Users/you/cohere-docs-mcp/src/server.js`).
 Alternatively, `opencode mcp add cohere-docs -- node /absolute/path/to/cohere-docs-mcp/src/server.js`
 writes the server entry for you (add `--global` for all projects).
+
+OpenCode's online docs also describe newer settings such as `codemode` and a `providers` block.
+OpenCode 1.19.6 ignores them with a warning ("cannot be represented in V1"); run
+`opencode run --print-logs --log-level WARN "hi"` to see whether your version drops any of your
+settings.
 
 ### 3. Check the connection
 
@@ -116,8 +119,9 @@ Start OpenCode in your project (`opencode`), or run one prompt non-interactively
 opencode run -m cohere/north-mini-code-1.0 "Using the cohere-docs tools, look up how to call Rerank v2 and add a rerank step to search.py"
 ```
 
-OpenCode gives the model the three tools prefixed with the server name (along the lines of
-`cohere-docs_search_documents`). Example prompts:
+OpenCode gives the model the three tools prefixed with the server name:
+`cohere-docs_search_documents`, `cohere-docs_get_documents` and `cohere-docs_answer_query`.
+Example prompts:
 
 - "Search the Cohere docs for the Embed `input_type` values and fix our embedding calls."
 - "Get the Chat API reference page and update our client to the v2 request format."
@@ -141,11 +145,11 @@ provider and point `model` at it. The MCP server entry stays the same:
 ```jsonc
 {
   "$schema": "https://opencode.ai/config.json",
-  "providers": {
+  "provider": {
     "local": {
+      "npm": "@ai-sdk/openai-compatible",
       "name": "Local North Mini Code",
-      "package": "@opencode/ai/providers/openai-compatible",
-      "settings": { "baseURL": "http://localhost:8000/v1" },
+      "options": { "baseURL": "http://localhost:8000/v1" },
       "models": { "north-mini-code": { "name": "North Mini Code (local)" } }
     }
   },
@@ -155,7 +159,19 @@ provider and point `model` at it. The MCP server entry stays the same:
 ```
 
 Set `baseURL` to your server's address and the model key to the model name your server
-reports. This local setup was not tested.
+reports. OpenCode 1.19.6 accepts this config and lists `local/north-mini-code`, but running the
+model locally was not tested.
+
+### Troubleshooting
+
+- **A run hangs with no output.** In testing, some `opencode run` calls with a trial key hung
+  until killed, while the same command worked minutes later. Trial keys allow 20 calls per minute
+  per endpoint and 1,000 per month (Cohere's response headers show `x-trial-endpoint-call-limit: 20`),
+  and one OpenCode run makes several calls, so back-to-back runs can hit the limit. This is the
+  likely cause, but it wasn't confirmed. Wait a minute and retry, or use a production key.
+- **Tools don't appear.** Run `opencode mcp list`. If `cohere-docs` isn't connected, check that
+  the path in `command` is absolute and that `node src/server.js` starts on its own (it prints
+  `MCP server ready on stdio` to stderr).
 
 ## Configuration (env vars)
 
