@@ -51,6 +51,112 @@ Claude Desktop / Cursor / other clients (`mcpServers` JSON):
 }
 ```
 
+## Using it with Cohere's North Mini Code
+
+[North Mini Code](https://docs.cohere.com/v2/docs/north-mini-code-1.0) (`north-mini-code-1.0`) is
+Cohere's agentic coding **model**, not an app, so you run it inside a coding-agent harness and
+connect this MCP server to that harness. Cohere names SWE-Agent and
+[OpenCode](https://opencode.ai) as harnesses; OpenCode supports MCP servers and already has
+a built-in Cohere provider that includes North Mini Code, so these steps use OpenCode.
+
+Tested with OpenCode 1.19.6 on Windows: the config below connects the server (`opencode mcp list`
+shows `cohere-docs connected`) and `cohere/north-mini-code-1.0` is in OpenCode's model list. A full
+model run was not tested because no Cohere API key was available.
+
+### 1. Prerequisites
+
+- Node.js 18+ and this repo installed (`npm install`).
+- OpenCode installed (`npm install -g opencode-ai`, or see https://opencode.ai).
+- A Cohere API key from https://dashboard.cohere.com/api-keys, exported as `COHERE_API_KEY`.
+  OpenCode uses it to call North Mini Code, and this server uses the same key for
+  `answer_query`'s generated answers. Search and fetch work without it.
+
+### 2. Configure OpenCode
+
+Create `opencode.json` in the project you'll be coding in (or `~/.config/opencode/opencode.json`
+to make it available in every project):
+
+```jsonc
+{
+  "$schema": "https://opencode.ai/config.json",
+  "model": "cohere/north-mini-code-1.0",
+  "mcp": {
+    "servers": {
+      "cohere-docs": {
+        "type": "local",
+        "command": ["node", "/absolute/path/to/cohere-docs-mcp/src/server.js"],
+        // Expose search_documents / get_documents / answer_query directly as tools
+        // rather than through Code Mode; simpler for a small model to call.
+        "codemode": false
+      }
+    }
+  }
+}
+```
+
+On Windows, use forward slashes in the path (`C:/Users/you/cohere-docs-mcp/src/server.js`).
+Alternatively, `opencode mcp add cohere-docs -- node /absolute/path/to/cohere-docs-mcp/src/server.js`
+writes the server entry for you (add `--global` for all projects).
+
+### 3. Check the connection
+
+```bash
+opencode mcp list
+```
+
+You should see `✓ cohere-docs connected`. The first start builds the docs index in the background
+(about 10 s), and later starts load it from the cache instantly. OpenCode doesn't hold the first
+request for slow servers, so if the tools are missing from the very first prompt, ask again.
+
+### 4. Use it
+
+Start OpenCode in your project (`opencode`), or run one prompt non-interactively:
+
+```bash
+opencode run -m cohere/north-mini-code-1.0 "Using the cohere-docs tools, look up how to call Rerank v2 and add a rerank step to search.py"
+```
+
+OpenCode gives the model the three tools prefixed with the server name (along the lines of
+`cohere-docs_search_documents`). Example prompts:
+
+- "Search the Cohere docs for the Embed `input_type` values and fix our embedding calls."
+- "Get the Chat API reference page and update our client to the v2 request format."
+- "Check the Cohere docs for the current rate limits on trial keys."
+
+To make North Mini Code check the docs on its own, add a line like this to your project's
+`AGENTS.md`, which OpenCode reads as standing instructions:
+
+```markdown
+For anything involving Cohere's API, SDKs or models, use the cohere-docs MCP tools
+(search_documents, then get_documents) before writing code; don't rely on memory.
+```
+
+### Running North Mini Code locally instead
+
+The model is also published as Apache 2.0 open weights on Hugging Face (see Cohere's
+[announcement](https://docs.cohere.com/v2/changelog/north-mini-code-1-0)). If you serve it
+yourself with an OpenAI-compatible server such as vLLM or Ollama, add it to OpenCode as a custom
+provider and point `model` at it. The MCP server entry stays the same:
+
+```jsonc
+{
+  "$schema": "https://opencode.ai/config.json",
+  "providers": {
+    "local": {
+      "name": "Local North Mini Code",
+      "package": "@opencode/ai/providers/openai-compatible",
+      "settings": { "baseURL": "http://localhost:8000/v1" },
+      "models": { "north-mini-code": { "name": "North Mini Code (local)" } }
+    }
+  },
+  "model": "local/north-mini-code"
+  // ...plus the same "mcp" block as above
+}
+```
+
+Set `baseURL` to your server's address and the model key to the model name your server
+reports. This local setup was not tested.
+
 ## Configuration (env vars)
 
 | Variable | Default | |
